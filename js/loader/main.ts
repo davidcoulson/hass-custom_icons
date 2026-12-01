@@ -1,5 +1,6 @@
 import { svg } from "lit";
 import { hass, renderIcon } from "../helpers";
+import { keepOutermost } from "./outermost";
 
 const icon_cache = {};
 const list_cache = {};
@@ -126,10 +127,7 @@ interface CustomIcon extends Icon {
 // Fullcolor support patch of ha-icon
 customElements.whenDefined("ha-icon").then(() => {
   const HaIcon = customElements.get("ha-icon");
-  const o_setCustomPath = HaIcon.prototype._setCustomPath;
-  HaIcon.prototype._setCustomPath = async function (promise, requestedIcon) {
-    await o_setCustomPath?.bind(this)?.(promise, requestedIcon);
-
+  keepOutermost(HaIcon.prototype, "_setCustomPath", async function (promise, requestedIcon) {
     const icon: CustomIcon = await promise;
     if (requestedIcon !== this.icon) return;
 
@@ -152,7 +150,7 @@ customElements.whenDefined("ha-icon").then(() => {
       }
       svg_g.innerHTML = icon.innerSVG;
     }
-  };
+  });
 
   const o_loadIcon = HaIcon.prototype._loadIcon;
   HaIcon.prototype._loadIcon = async function () {
