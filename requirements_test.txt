@@ -1,0 +1,2 @@
+pytest-homeassistant==2026.11.3  # Home Assistant 2026.11.3, the newest release
+home-assistant-frontend==20261028.8  # the frontend integration, which this one depends on, imports it

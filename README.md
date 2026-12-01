@@ -22,6 +22,17 @@
 
 ![icon picker](https://github.com/user-attachments/assets/fb17667e-8161-48a8-adc9-78893961dd05)
 
+## Updating without a restart
+
+After an update downloads, run the action `custom_icons.reload_code` (Developer tools → Actions)
+instead of restarting Home Assistant, then refresh the browser. It loads the integration's
+Python from disk again and clears the "Restart required" repair; if the new code is broken, the
+old code keeps running. An update that changed only the frontend files needs nothing: the
+repair clears by itself and browsers are pointed at the new files.
+
+This is [ha-hot-reload](https://github.com/davidcoulson/ha-hot-reload); `hot_reload.py` is a
+copy of its file. New `requirements` still need a restart.
+
 ## Icon sets
 
 ### Your own icons

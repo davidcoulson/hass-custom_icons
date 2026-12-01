@@ -4,7 +4,11 @@ import logging
 from collections import defaultdict
 
 from homeassistant.components import panel_custom, websocket_api
-from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.frontend import (
+    add_extra_js_url,
+    async_remove_panel,
+    remove_extra_js_url,
+)
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 
@@ -20,6 +24,11 @@ LOADER_JS = f"custom_components/{DOMAIN}/loader.js"
 
 PANEL_URL = f"/{DOMAIN}/panel.js"
 PANEL_JS = f"custom_components/{DOMAIN}/panel.js"
+PANEL_PATH = DOMAIN + "-config"
+
+# hass.data keys, not module globals: hot_reload swaps this module for a new copy.
+_STATIC = f"{DOMAIN}_static_paths"
+_URLS = f"{DOMAIN}_frontend_urls"
 
 
 collections: list[IconSetCollection] = [
@@ -225,27 +234,58 @@ async def async_register_custom_icons_frontend(hass: HomeAssistant):
     websocket_api.async_register_command(hass, ws_download_iconify_sets)
     websocket_api.async_register_command(hass, ws_flush_icons)
 
-    await hass.http.async_register_static_paths(
-        [
-            StaticPathConfig(LOADER_URL, hass.config.path(LOADER_JS)),
-            StaticPathConfig(PANEL_URL, hass.config.path(PANEL_JS)),
+    # Home Assistant cannot unregister a static path, and hot_reload runs async_setup again.
+    # The files are read from disk on every request, so the first registration stays right.
+    if not hass.data.get(_STATIC):
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(LOADER_URL, hass.config.path(LOADER_JS)),
+                StaticPathConfig(PANEL_URL, hass.config.path(PANEL_JS)),
+            ]
+        )
+        hass.data[_STATIC] = True
+
+
+async def async_register_urls(hass: HomeAssistant) -> None:
+    """Point browsers at the loader and panel that are on disk now. Safe to call again.
+
+    Both are served with a 31-day cache lifetime, so each URL carries a content hash.
+    Otherwise browsers, the companion apps and proxies such as Cloudflare keep using an
+    old file after an update.
+    """
+    loader, panel = await hass.async_add_executor_job(
+        lambda: [
+            f"{url}?v={_file_hash(hass.config.path(js))}"
+            for url, js in ((LOADER_URL, LOADER_JS), (PANEL_URL, PANEL_JS))
         ]
     )
+    urls = hass.data.setdefault(_URLS, {})
 
-    # The loader is served with a long cache lifetime, so the URL carries a
-    # content hash. Otherwise browsers, the companion apps and proxies such as
-    # Cloudflare keep using an old loader after an update.
-    loader_hash = await hass.async_add_executor_job(
-        _file_hash, hass.config.path(LOADER_JS)
-    )
-    add_extra_js_url(hass, f"{LOADER_URL}?v={loader_hash}")
+    if urls.get("loader") != loader:
+        if "loader" in urls:
+            remove_extra_js_url(hass, urls["loader"])
+        add_extra_js_url(hass, loader)
+        urls["loader"] = loader
 
-    await panel_custom.async_register_panel(
-        hass=hass,
-        frontend_url_path=DOMAIN + "-config",
-        config_panel_domain=DOMAIN,
-        webcomponent_name="custom-icons-panel",
-        module_url=PANEL_URL,
-        embed_iframe=False,
-        require_admin=True,
-    )
+    if urls.get("panel") != panel:
+        if "panel" in urls:
+            async_remove_panel(hass, PANEL_PATH)
+        await panel_custom.async_register_panel(
+            hass=hass,
+            frontend_url_path=PANEL_PATH,
+            config_panel_domain=DOMAIN,
+            webcomponent_name="custom-icons-panel",
+            module_url=panel,
+            embed_iframe=False,
+            require_admin=True,
+        )
+        urls["panel"] = panel
+
+
+@callback
+def async_unregister_urls(hass: HomeAssistant) -> None:
+    urls = hass.data.pop(_URLS, {})
+    if "loader" in urls:
+        remove_extra_js_url(hass, urls["loader"])
+    if "panel" in urls:
+        async_remove_panel(hass, PANEL_PATH)
